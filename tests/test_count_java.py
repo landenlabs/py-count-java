@@ -3,7 +3,7 @@
 # Copyright (c) 2026 LanDen Labs - Dennis Lang
 # https://landenlabs.com
 # ----------------------------------------------------------------------
-"""Unit tests for py-count-java.py, using the sample files under tests/samples/.
+"""Unit tests for count-java.py, using the sample files under tests/samples/.
 
 Run with:
     python3 -m unittest discover -s tests -v
@@ -15,14 +15,15 @@ import importlib.util
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(TESTS_DIR)
 SAMPLES_DIR = os.path.join(TESTS_DIR, "samples")
-SCRIPT_PATH = os.path.join(PROJECT_DIR, "py-count-java.py")
+SCRIPT_PATH = os.path.join(PROJECT_DIR, "count-java.py")
 
-spec = importlib.util.spec_from_file_location("py_count_java", SCRIPT_PATH)
+spec = importlib.util.spec_from_file_location("count_java", SCRIPT_PATH)
 pcj = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pcj)
 
@@ -83,6 +84,75 @@ class TestCountCodeLines(unittest.TestCase):
         self.assertEqual(pcj.count_physical_lines(""), 0)
 
 
+CLASSES_SAMPLE = """\
+package demo;
+
+// class InComment {
+/* public class InBlockComment { */
+public class WxDataAtak {
+    private String s = "class InString {";
+    private Class<?> k = WxDataAtak.class;
+    private static final class UasCellProduct<T extends BaseWeatherData> {
+    }
+    interface Listener { void on(); }
+    enum Mode { A, B }
+    Runnable r = new Runnable() { public void run() {} };
+}
+"""
+
+
+class TestFindClasses(unittest.TestCase):
+    """Verifies find_classes() picks up the main class and inner classes,
+    while ignoring comments, strings, .class literals and anonymous classes."""
+
+    def test_main_and_inner_classes(self):
+        found = pcj.find_classes(CLASSES_SAMPLE)
+        self.assertEqual(found, [
+            (5, "public class WxDataAtak {"),
+            (8, "private static final class UasCellProduct<T extends BaseWeatherData> {"),
+            (10, "interface Listener { void on(); }"),
+            (11, "enum Mode { A, B }"),
+        ])
+
+    def test_no_classes(self):
+        self.assertEqual(pcj.find_classes(read("NotJava.txt")), [])
+        self.assertEqual(pcj.find_classes(""), [])
+
+    def test_sample_files_have_one_class_each(self):
+        for parts in (("basic", "Snoopy.java"), ("nested", "Nested.java")):
+            text = read(*parts)
+            self.assertLessEqual(len(pcj.find_classes(text)), 1, parts)
+
+
+class TestArgs(unittest.TestCase):
+    """Verifies --action abbreviations and --details optional count."""
+
+    def test_action_abbreviations(self):
+        for v in ("lines", "line", "lin", "l", "LINES"):
+            self.assertEqual(pcj.parse_action(v), "lines")
+        for v in ("classes", "class", "clas", "c"):
+            self.assertEqual(pcj.parse_action(v), "classes")
+
+    def test_action_invalid(self):
+        for v in ("", "x", "linesx", "classesx"):
+            with self.assertRaises(Exception):
+                pcj.parse_action(v)
+
+    def test_details_default_and_explicit(self):
+        parser = pcj.build_parser()
+        parse = lambda argv: parser.parse_args(pcj.normalize_details_arg(argv))
+        self.assertIsNone(parse(["src"]).details)
+        a = parse(["--details", "src"])
+        self.assertEqual((a.details, a.paths), (10, ["src"]))
+        a = parse(["src", "--details"])
+        self.assertEqual((a.details, a.paths), (10, ["src"]))
+        a = parse(["--details", "3", "src"])
+        self.assertEqual((a.details, a.paths), (3, ["src"]))
+        self.assertEqual(parse(["--details=4", "src"]).details, 4)
+        self.assertEqual(parse(["src"]).action, "lines")
+        self.assertEqual(parse(["--action", "clas", "src"]).action, "classes")
+
+
 class TestFindFiles(unittest.TestCase):
     """Verifies file/directory resolution and extension filtering."""
 
@@ -116,6 +186,71 @@ class TestCli(unittest.TestCase):
         self.assertIn("Java", result.stdout)
         java_line = next(line for line in result.stdout.splitlines() if line.startswith("Java"))
         self.assertEqual(java_line.split(), ["Java", "5", "62", "35"])
+
+    def test_lines_details_lists_top_files(self):
+        result = subprocess.run(
+            [sys.executable, SCRIPT_PATH, "--details", "2", SAMPLES_DIR],
+            capture_output=True, text=True, check=True,
+        )
+        out = result.stdout.splitlines()
+        i = out.index("Top 2 files by code lines:")
+        rows = [line.split() for line in out[i + 2:i + 4]]
+        # ForLoop.java has the most code (8); four files tie at 7, path order breaks the tie.
+        self.assertEqual(rows[0][:2], ["8", "14"])
+        self.assertTrue(rows[0][2].endswith("ForLoop.java"))
+        self.assertEqual(rows[1][0], "7")
+
+    def test_classes_action_with_details(self):
+        result = subprocess.run(
+            [sys.executable, SCRIPT_PATH, "--action", "cl", "--details", SAMPLES_DIR],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("classes", result.stdout.splitlines()[1])
+        self.assertIn("Top 5 files by classes:", result.stdout)
+
+    def _write_list(self, content):
+        f = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False)
+        f.write(content)
+        f.close()
+        self.addCleanup(os.remove, f.name)
+        return f.name
+
+    def _java_row(self, args, **kw):
+        result = subprocess.run([sys.executable, SCRIPT_PATH] + args,
+                                capture_output=True, text=True, check=True, **kw)
+        return next(line for line in result.stdout.splitlines() if line.startswith("Java")).split()
+
+    def test_path_list_file(self):
+        # One file, one directory, a comment and a blank line.
+        list_file = self._write_list(
+            "# sample list\n\n%s\n  %s  \n" % (
+                os.path.join(SAMPLES_DIR, "basic", "Snoopy.java"),
+                os.path.join(SAMPLES_DIR, "nested"),
+            )
+        )
+        # Snoopy (9 lines, 6 code) + Nested (12 lines, 7 code)
+        self.assertEqual(self._java_row(["--path-list-file", list_file]), ["Java", "2", "21", "13"])
+        # Short form, combined with a positional path (duplicates are de-duped).
+        self.assertEqual(
+            self._java_row(["--path", list_file, os.path.join(SAMPLES_DIR, "nested")]),
+            ["Java", "2", "21", "13"],
+        )
+
+    def test_path_list_from_stdin(self):
+        stdin = os.path.join(SAMPLES_DIR, "basic", "Snoopy.java") + "\n"
+        self.assertEqual(self._java_row(["--path", "-"], input=stdin), ["Java", "1", "9", "6"])
+
+    def test_missing_path_list_file_exits_nonzero(self):
+        result = subprocess.run(
+            [sys.executable, SCRIPT_PATH, "--path", os.path.join(SAMPLES_DIR, "nope.txt")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not read path list", result.stderr)
+
+    def test_no_paths_at_all_is_an_error(self):
+        result = subprocess.run([sys.executable, SCRIPT_PATH], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
 
     def test_missing_path_exits_nonzero(self):
         result = subprocess.run(

@@ -11,10 +11,10 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            artifact: py-count-java
+            artifact: count-java
             icon: icon.icns
           - os: windows-latest
-            artifact: py-count-java.exe
+            artifact: count-java.exe
             icon: icon.ico
 
     runs-on: ${{ matrix.os }}
@@ -31,14 +31,14 @@ jobs:
 
       - name: Build
         run: >-
-          pyinstaller --onefile --name py-count-java
+          pyinstaller --onefile --name count-java
           --icon "${{ matrix.icon }}"
-          py-count-java.py
+          count-java.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: py-count-java-${{ matrix.os }}
+          name: count-java-${{ matrix.os }}
           path: dist/${{ matrix.artifact }}
 
   release:
@@ -57,5 +57,5 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            artifacts/py-count-java-macos-latest/py-count-java
-            artifacts/py-count-java-windows-latest/py-count-java.exe
+            artifacts/count-java-macos-latest/count-java
+            artifacts/count-java-windows-latest/count-java.exe

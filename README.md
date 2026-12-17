@@ -18,11 +18,12 @@
 
 # py-count-java
 
-A cross-platform CLI that counts Java "lines of code" the way
+A cross-platform CLI (`count-java.py`) that counts Java "lines of code" the way
 [locjava](https://sourceforge.net/p/locjava/wiki/Home/) does: a line is a
 terminal semicolon or a right brace, comments are ignored, and semicolons
 inside a `for (...)` header don't count. Output is a `cloc`-style
-files / lines / code table.
+files / lines / code table. It can also count classes per file
+(`--action classes`) and list the biggest files (`--details`).
 
 **By [LanDen Labs](https://github.com/landenlabs) (2026)**
 
@@ -61,10 +62,16 @@ void Snoopy()
 ## Usage
 
 ```bash
-py-count-java.py file1.java file2.java
-py-count-java.py dir1 dir2/subdir
-py-count-java.py file1.java dir1 --by-file
-py-count-java.py --ext java,jav src/
+count-java.py file1.java file2.java
+count-java.py dir1 dir2/subdir
+count-java.py file1.java dir1 --by-file
+count-java.py --ext java,jav src/
+count-java.py --details src/                   # + top 10 files by code lines
+count-java.py --action classes src/            # count classes instead of lines
+count-java.py --action clas --details 5 src/   # + top 5 files by classes, with declarations
+count-java.py --path-list-file files.txt       # paths read from a file, one per line
+count-java.py --path files.txt src/            # short form; combine with other paths
+find src -name '*.java' | count-java.py --path -
 ```
 
 Files are counted directly regardless of extension; directories are
@@ -75,10 +82,45 @@ hidden (dot) subdirectories.
 
 | Flag | Purpose |
 | ---- | ------- |
+| `--action lines\|classes` | What to count (default `lines`). Abbreviations allowed: `line`, `l`, `clas`, `c`, ... |
+| `--details [N]` | Also list the top `N` files (default 10): by code lines, or with `--action classes` by class count plus each file's class declaration lines |
+| `--path-list-file FILENAME` | Read file/directory paths from `FILENAME`, one per line (`-` = stdin). Short form `--path`. Repeatable; combines with positional paths |
 | `--ext EXT[,EXT...]` | Extensions to match when scanning directories (default: `java`) |
 | `--by-file` | Also print a row per file, before the per-language totals |
 | `--version` | Print version and exit |
 | `--help` | Show full usage and examples |
+
+### Counting classes
+
+`--action classes` counts `class`, `interface`, `enum` (and `@interface`)
+declarations in each file -- the top-level class plus any inner/nested
+classes. Declarations inside comments or string literals are ignored, as are
+`Foo.class` literals; anonymous classes (`new Runnable() { ... }`) have no
+declaration and aren't counted. The table's last column becomes `classes`.
+
+With `--details`, each top file is followed by its declaration lines:
+
+```
+Top 2 files by classes:
+         3  src/WxDataAtak.java
+                 12: public class WxDataAtak {
+                 40: private static final class UasCellProduct<T extends BaseWeatherData> {
+                 88: enum Mode {
+         1  src/Other.java
+                  5: public class Other {
+```
+
+### Path list files
+
+`--path-list-file FILENAME` (or `--path FILENAME`) reads paths from a file,
+one per line. Each entry may be a file or a directory (directories are
+scanned recursively, same as on the command line). Blank lines and lines
+starting with `#` are skipped, and relative paths are resolved against the
+current directory, so `find` output can be used as-is. Use `-` to read the
+list from stdin.
+
+`--details` takes an optional count; when the next argument isn't a number
+it's treated as a path, so `--details src/` means "top 10 in `src/`".
 
 ### Sample output
 
@@ -115,9 +157,12 @@ Run the suite from the repo root:
 python3 -m unittest discover -s tests -v
 ```
 
-Coverage: `count_code_lines()` / `count_physical_lines()` unit checks, `find_files()`
-directory-recursion / extension-filter / missing-path behavior, and two
-subprocess-level CLI checks (aggregate `SUM` totals, non-zero exit on a missing path).
+Coverage: `count_code_lines()` / `count_physical_lines()` unit checks, `find_classes()`
+(main + inner classes, ignoring comments/strings/`.class`/anonymous classes),
+`--action` abbreviations, `--details` optional-count parsing, `--path-list-file` reading, `find_files()`
+directory-recursion / extension-filter / missing-path behavior, and subprocess-level
+CLI checks (aggregate totals, `--details` output for both actions, non-zero exit on a
+missing path).
 
 ---
 
@@ -125,8 +170,8 @@ subprocess-level CLI checks (aggregate `SUM` totals, non-zero exit on a missing 
 
 ```
 py-count-java/
-├── py-count-java.py             # Main script (single-file CLI; hardcodes VERSION = "vX.Y.Z")
-├── VERSION                      # Bare X.Y.Z, mirrors py-count-java.py's VERSION literal
+├── count-java.py                # Main script (single-file CLI; hardcodes VERSION = "vX.Y.Z")
+├── VERSION                      # Bare X.Y.Z, mirrors count-java.py's VERSION literal
 ├── set-version.bash             # Bump version, commit, tag, push (macOS/Linux)
 ├── set-version.ps1              # Bump version, commit, tag, push (Windows)
 ├── icon.png                     # App icon: baked into the release binaries, shown in README
@@ -152,7 +197,7 @@ the repo root:
 ./set-version.bash -version 0.1.1 -message "Handle Java text blocks"
 ```
 
-This updates `VERSION`, the `VERSION` literal hardcoded in `py-count-java.py`, and the
+This updates `VERSION`, the `VERSION` literal hardcoded in `count-java.py`, and the
 version/date markers at the top of this README that feed the release build above.
 
 ---
