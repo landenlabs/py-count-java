@@ -153,6 +153,50 @@ class TestArgs(unittest.TestCase):
         self.assertEqual(parse(["--action", "clas", "src"]).action, "classes")
 
 
+class TestFilterFiles(unittest.TestCase):
+    """Verifies --include/--exclude-file/-path semantics."""
+
+    FILES = ["src/main/WxData.java", "src/main/Other.java",
+             "src/test/WxDataTest.java", "build/gen/WxGen.java"]
+
+    def run_filter(self, **kw):
+        import re
+        compiled = {k: [re.compile(p) for p in v] for k, v in kw.items()}
+        return pcj.filter_files(self.FILES, **compiled)
+
+    def test_no_filters_keeps_everything(self):
+        self.assertEqual(self.run_filter(), self.FILES)
+
+    def test_include_file_matches_name_only(self):
+        # "main" is in the path but not the name, so nothing matches.
+        self.assertEqual(self.run_filter(include_file=["main"]), [])
+        self.assertEqual(self.run_filter(include_file=["^Wx"]),
+                         ["src/main/WxData.java", "src/test/WxDataTest.java", "build/gen/WxGen.java"])
+
+    def test_exclude_file(self):
+        self.assertEqual(self.run_filter(exclude_file=[r"Test\.java$"]),
+                         ["src/main/WxData.java", "src/main/Other.java", "build/gen/WxGen.java"])
+
+    def test_include_and_exclude_path(self):
+        self.assertEqual(self.run_filter(include_path=["^src/"], exclude_path=["/test/"]),
+                         ["src/main/WxData.java", "src/main/Other.java"])
+
+    def test_multiple_includes_are_or_kinds_are_and(self):
+        self.assertEqual(
+            self.run_filter(include_path=["/main/", "/gen/"], include_file=["^Wx"]),
+            ["src/main/WxData.java", "build/gen/WxGen.java"],
+        )
+
+    def test_exclude_wins_over_include(self):
+        self.assertEqual(self.run_filter(include_file=["^Wx"], exclude_path=["^build/"],
+                                         exclude_file=["Test"]),
+                         ["src/main/WxData.java"])
+
+    def test_bad_regex_is_rejected(self):
+        with self.assertRaises(Exception):
+            pcj.parse_regex("([")
+
+
 class TestFindFiles(unittest.TestCase):
     """Verifies file/directory resolution and extension filtering."""
 
@@ -247,6 +291,17 @@ class TestCli(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("could not read path list", result.stderr)
+
+    def test_cli_filters(self):
+        # basic/ has Comments(15/7) ForLoop(14/8) Snoopy(9/6) Strings(12/7); nested/ has Nested(12/7).
+        self.assertEqual(
+            self._java_row([SAMPLES_DIR, "--exclude-path", "/nested/", "--exclude-file", "^S"]),
+            ["Java", "2", "29", "15"],
+        )
+        self.assertEqual(
+            self._java_row([SAMPLES_DIR, "--include-file", "^(Snoopy|Nested)"]),
+            ["Java", "2", "21", "13"],
+        )
 
     def test_no_paths_at_all_is_an_error(self):
         result = subprocess.run([sys.executable, SCRIPT_PATH], capture_output=True, text=True)

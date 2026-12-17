@@ -276,6 +276,37 @@ def read_path_list(list_file):
     return paths
 
 
+def normalized_path(path):
+    """Path as matched by --include-path/--exclude-path: normalized, with
+    "/" separators on every OS so one pattern works on macOS and Windows."""
+    return os.path.normpath(path).replace(os.sep, "/")
+
+
+def filter_files(files, include_file=(), exclude_file=(), include_path=(), exclude_path=()):
+    """Keep files that pass the name/path regex filters.
+
+    Each argument is a list of compiled regexes, matched with re.search
+    (anchor with ^...$ for a whole-string match).  File patterns match the
+    base name; path patterns match the normalized path.  A file is kept when
+    it matches at least one include of each kind given (no includes of a
+    kind = everything passes) and none of the excludes.  Excludes win.
+    """
+    kept = []
+    for path in files:
+        name = os.path.basename(path)
+        full = normalized_path(path)
+        if include_file and not any(r.search(name) for r in include_file):
+            continue
+        if include_path and not any(r.search(full) for r in include_path):
+            continue
+        if any(r.search(name) for r in exclude_file):
+            continue
+        if any(r.search(full) for r in exclude_path):
+            continue
+        kept.append(path)
+    return kept
+
+
 # ---------------------------------------------------------------------------
 # Reporting
 # ---------------------------------------------------------------------------
@@ -355,6 +386,13 @@ def parse_action(value):
     return matches[0]
 
 
+def parse_regex(value):
+    try:
+        return re.compile(value)
+    except re.error as e:
+        raise argparse.ArgumentTypeError("invalid regex %r: %s" % (value, e))
+
+
 def parse_details(value):
     try:
         n = int(value)
@@ -410,6 +448,13 @@ def build_parser():
   count-java.py --path-list-file files.txt      # paths read from a file, one per line
   count-java.py --path files.txt src/           # short form, combined with a directory
   find src -name '*.java' | count-java.py --path -
+  count-java.py --exclude-file 'Test\\.java$' --exclude-path '/build/' src/
+  count-java.py --include-path '/main/' --include-file '^Wx' src/
+
+Filters: --include-file/--exclude-file match the file name, --include-path/
+--exclude-path match the path (with "/" separators). A file must match at least
+one include of each kind given and no exclude; excludes win. Filters apply to
+every file, including explicit FILE_OR_DIR and --path-list-file entries.
 """,
         formatter_class=argparse.RawTextHelpFormatter,
     )
@@ -436,6 +481,17 @@ def build_parser():
         help="Also list the top N files (default N: %d) with the most code lines,\n"
              "or with --action classes, the most classes plus their declaration lines" % DEFAULT_DETAILS,
     )
+    for flag, dest, what, verb in (
+        ("--include-file", "include_file", "file name", "Only count files whose"),
+        ("--exclude-file", "exclude_file", "file name", "Skip files whose"),
+        ("--include-path", "include_path", "full path", "Only count files whose"),
+        ("--exclude-path", "exclude_path", "full path", "Skip files whose"),
+    ):
+        parser.add_argument(
+            flag, dest=dest, type=parse_regex, action="append", default=[],
+            metavar="REGEX",
+            help="%s %s matches REGEX (re.search; repeatable)" % (verb, what),
+        )
     parser.add_argument(
         "--ext", default="java", metavar="EXT[,EXT...]",
         help="Comma-separated extensions to include when scanning directories "
@@ -466,7 +522,10 @@ def main(argv=None):
     if not args.paths and not args.path_list_files:
         parser.error("give at least one FILE_OR_DIR or --path-list-file FILENAME")
 
-    files = find_files(paths, extensions)
+    files = filter_files(
+        find_files(paths, extensions),
+        args.include_file, args.exclude_file, args.include_path, args.exclude_path,
+    )
     if not files:
         print("No files found to count.", file=sys.stderr)
         sys.exit(1)

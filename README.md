@@ -72,6 +72,8 @@ count-java.py --action clas --details 5 src/   # + top 5 files by classes, with 
 count-java.py --path-list-file files.txt       # paths read from a file, one per line
 count-java.py --path files.txt src/            # short form; combine with other paths
 find src -name '*.java' | count-java.py --path -
+count-java.py --exclude-file 'Test\.java$' --exclude-path '/build/' src/
+count-java.py --include-path '/main/' --include-file '^Wx' src/
 ```
 
 Files are counted directly regardless of extension; directories are
@@ -85,6 +87,10 @@ hidden (dot) subdirectories.
 | `--action lines\|classes` | What to count (default `lines`). Abbreviations allowed: `line`, `l`, `clas`, `c`, ... |
 | `--details [N]` | Also list the top `N` files (default 10): by code lines, or with `--action classes` by class count plus each file's class declaration lines |
 | `--path-list-file FILENAME` | Read file/directory paths from `FILENAME`, one per line (`-` = stdin). Short form `--path`. Repeatable; combines with positional paths |
+| `--include-file REGEX` | Only count files whose **name** matches `REGEX` (repeatable) |
+| `--exclude-file REGEX` | Skip files whose **name** matches `REGEX` (repeatable) |
+| `--include-path REGEX` | Only count files whose **path** matches `REGEX` (repeatable) |
+| `--exclude-path REGEX` | Skip files whose **path** matches `REGEX` (repeatable) |
 | `--ext EXT[,EXT...]` | Extensions to match when scanning directories (default: `java`) |
 | `--by-file` | Also print a row per file, before the per-language totals |
 | `--version` | Print version and exit |
@@ -118,6 +124,20 @@ scanned recursively, same as on the command line). Blank lines and lines
 starting with `#` are skipped, and relative paths are resolved against the
 current directory, so `find` output can be used as-is. Use `-` to read the
 list from stdin.
+
+### Name and path filters
+
+`--include-file` / `--exclude-file` match the file's base name;
+`--include-path` / `--exclude-path` match its path (normalized, with `/`
+separators on every OS). Patterns are Python regexes matched with
+`re.search`, so they match anywhere -- anchor with `^`/`$` for a whole
+match, and use `(?i)` for case-insensitive. Each option can be repeated.
+
+A file is counted when it matches at least one include of each kind given
+(no includes of a kind means everything passes) and none of the excludes --
+excludes always win. Filters apply after `--ext`, to every file, including
+explicit paths and `--path-list-file` entries. Directories are still walked;
+`--exclude-path '/build/'` drops the files under `build/`, it doesn't prune the walk.
 
 `--details` takes an optional count; when the next argument isn't a number
 it's treated as a path, so `--details src/` means "top 10 in `src/`".
@@ -159,7 +179,7 @@ python3 -m unittest discover -s tests -v
 
 Coverage: `count_code_lines()` / `count_physical_lines()` unit checks, `find_classes()`
 (main + inner classes, ignoring comments/strings/`.class`/anonymous classes),
-`--action` abbreviations, `--details` optional-count parsing, `--path-list-file` reading, `find_files()`
+`--action` abbreviations, `--details` optional-count parsing, `--path-list-file` reading, `filter_files()` include/exclude rules, `find_files()`
 directory-recursion / extension-filter / missing-path behavior, and subprocess-level
 CLI checks (aggregate totals, `--details` output for both actions, non-zero exit on a
 missing path).
